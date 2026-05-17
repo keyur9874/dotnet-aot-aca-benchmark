@@ -1,0 +1,3 @@
+﻿Iteration,API,ColdStartMs,HttpStatus,Error
+1,Standard,907,0,The remote server returned an error: (404) Not Found.
+1,AOT,876,0,The remote server returned an error: (404) Not Found.

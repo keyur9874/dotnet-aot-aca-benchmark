@@ -1,0 +1,11 @@
+﻿Iteration,API,ColdStartMs,HttpStatus,Error
+1,Standard,22194,200,
+1,AOT,21844,200,
+2,Standard,22444,200,
+2,AOT,21983,200,
+3,Standard,19860,200,
+3,AOT,19306,200,
+4,Standard,22450,200,
+4,AOT,21973,200,
+5,Standard,20047,200,
+5,AOT,24531,200,

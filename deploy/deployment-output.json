@@ -1,0 +1,7 @@
+﻿{
+    "ResourceGroup":  "KEYUR-AOT-TEST",
+    "AotApp":  "aca-aot-api",
+    "AotUrl":  "https://aca-aot-api.jollybeach-86c0924b.centralindia.azurecontainerapps.io",
+    "StandardUrl":  "https://aca-standard-api.jollybeach-86c0924b.centralindia.azurecontainerapps.io",
+    "StandardApp":  "aca-standard-api"
+}

@@ -36,5 +36,11 @@ bld/
 Thumbs.db
 .DS_Store
 
+## Git backup folders (used during push setup)
+**/.git.bak/
+
+## Cloned repo folder (not part of the project)
+dotnet-aot-aca-benchmark/
+
 ## Docker
 *.dockerignore

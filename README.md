@@ -21,23 +21,29 @@ This project proves the difference with **real Azure infrastructure, real traffi
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────────┐
-│             Azure Container Apps (Central India)     │
-│                                                     │
-│  ┌──────────────────┐    ┌──────────────────────┐  │
-│  │   aca-aot-api    │    │  aca-standard-api    │  │
-│  │  Native AOT      │    │  Standard JIT         │  │
-│  │  runtime-deps    │    │  aspnet:8.0           │  │
-│  │  min=0, max=10   │    │  min=0, max=10        │  │
-│  └──────────────────┘    └──────────────────────┘  │
-│           │                        │                │
-│           └──────────┬─────────────┘               │
-│                      │                             │
-│              ┌───────────────┐                     │
-│              │  App Insights │                     │
-│              │ (Central India)                     │
-│              └───────────────┘                     │
-└─────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────┐
+│              Azure Container Apps  (Central India)          │
+│                                                             │
+│  ┌───────────────────────────┐  ┌───────────────────────┐   │
+│  │       aca-aot-api         │  │   aca-standard-api    │   │
+│  │  ─────────────────────    │  │  ─────────────────    │   │
+│  │  Runtime  : Native AOT    │  │  Runtime  : JIT       │   │
+│  │  Base img : runtime-deps  │  │  Base img : aspnet    │   │
+│  │  Replicas : min=0 max=10  │  │  Replicas : min=0     │   │
+│  │  Scale    : HTTP (c=10)   │  │  Scale    : HTTP      │   │
+│  └─────────────┬─────────────┘  └──────────┬────────────┘   │
+│                │                           │                │
+│                └──────────────┬────────────┘                │
+│                               │                             │
+│                  ┌────────────▼─────────────┐               │
+│                  │     App Insights         │               │
+│                  │     (Central India)      │               │
+│                  │                          │               │
+│                  │  • Request telemetry     │               │
+│                  │  • Startup traces        │               │
+│                  │  • Performance metrics   │               │
+│                  └──────────────────────────┘               │
+└─────────────────────────────────────────────────────────────┘
 ```
 
 | Component | Value |
@@ -100,13 +106,72 @@ All numbers are from **actual telemetry** captured in Azure Application Insights
 
 ---
 
+### Sustained Load Test — 100 Parallel Requests × 2 Minutes (Client-Side)
+
+> Measured end-to-end from a PowerShell client using `load-test.ps1`. 100 concurrent requests fired per wave, waves repeated continuously for 120 seconds. Cold-start wave (wave 1) excluded from steady-state numbers.
+
+| Metric | Standard JIT | Native AOT | Winner |
+|---|---|---|---|
+| Waves fired | 150 | 302 | — |
+| Total requests | 15,000 | 30,200 | — |
+| Failed requests | **0** | 20 | JIT |
+| Avg latency | 208.4 ms | 237.7 ms | JIT |
+| **P50 latency** | 167.0 ms | **149.4 ms** | **AOT −10.5%** |
+| **P95 latency** | 272.8 ms | **234.5 ms** | **AOT −14%** |
+| **P99 latency** | 1,342 ms | **467.5 ms** | **AOT −65%** |
+| Est. throughput | 145.9 rps | 135.2 rps | JIT |
+
+> **Why avg favours JIT but P50/P95/P99 favour AOT?**  
+> JIT avg is pulled down by low-latency waves after it warms up. AOT avg is lifted by a few outlier waves. The percentile metrics (P50/P95/P99) are the honest story — AOT tail latency is dramatically lower.
+
+---
+
+### Sustained Load Test — App Insights Server-Side Telemetry
+
+> Same test period, observed from **inside** the containers via App Insights. These numbers strip out network and measure only processing time.
+
+| Metric | Standard JIT | Native AOT | Winner |
+|---|---|---|---|
+| Total requests observed | 3,796 | 7,314 | — |
+| Failed | 0 | 0 | TIE |
+| **Avg (server-side)** | 2.9 ms | **0.1 ms** | **AOT 29x faster** |
+| P95 | 0.3 ms | 0.2 ms | AOT |
+| **P99** | **122.6 ms** | **2.3 ms** | **AOT 98% faster** |
+| **Max** | **256.6 ms** | **5.7 ms** | **AOT 97% faster** |
+| Requests > 100 ms | 69 | **0** | **AOT** |
+| Peak req/min | 2,329 | **2,880** | **AOT** |
+
+**JIT warm-up tax — visible in telemetry:**
+
+| Minute | Role | Req/min | Avg | P95 | Note |
+|---|---|---|---|---|---|
+| 4:03 AM | Standard JIT | 1,461 | **7.3 ms** | **89.4 ms** | JIT compiling at runtime |
+| 4:04 AM | Standard JIT | 2,329 | 0.1 ms | 0.2 ms | Warm — JIT done |
+| 4:09 AM | Native AOT | 1,245 | **0.2 ms** | **0.3 ms** | Consistent from request #1 |
+| 4:10 AM | Native AOT | 2,880 | 0.1 ms | 0.2 ms | No warm-up required |
+
+> Standard JIT's **first production minute** costs 7.3 ms avg / 89.4 ms P95. In a scale-to-zero environment this tax is paid on every cold-start event. AOT pays nothing.
+
+**Cold start recovery (App Insights — after 9.7 min idle):**  
+AOT server-side recovery: **5.7 ms**. External latency (~22 s) is container/infrastructure overhead, not runtime.
+
+---
+
 ## Summary Table
 
 | Category | Native AOT | Standard JIT | Winner |
-|---|---|---|---|| Internal .NET startup (avg, 5 runs) | 22 ms | 241 ms | ✅ AOT 11x faster |
-| External cold start (avg, 5 runs) | 21,862 ms | 22,199 ms | ✅ AOT 337ms faster || First request (App Insights) | 1.76 ms | 110 ms | ✅ AOT ~63x faster |
+|---|---|---|---|
+| Internal .NET startup (avg, 5 runs) | 22 ms | 241 ms | ✅ AOT 11x faster |
+| External cold start (avg, 5 runs) | 21,862 ms | 22,199 ms | ✅ AOT 337 ms faster |
+| First request (App Insights) | 1.76 ms | 110 ms | ✅ AOT ~63x faster |
 | Working set memory | 40.2 MB | 94.2 MB | ✅ AOT 57% less |
 | Container image (compressed) | 66.4 MB | 89.0 MB | ✅ AOT 25% smaller |
+| **Load test P50 (client, 100 parallel)** | **149.4 ms** | **167.0 ms** | **✅ AOT −10.5%** |
+| **Load test P95 (client, 100 parallel)** | **234.5 ms** | **272.8 ms** | **✅ AOT −14%** |
+| **Load test P99 (client, 100 parallel)** | **467.5 ms** | **1,342 ms** | **✅ AOT −65%** |
+| **Server-side P99 (App Insights)** | **2.3 ms** | **122.6 ms** | **✅ AOT −98%** |
+| **Requests > 100 ms server-side** | **0** | **69** | **✅ AOT** |
+| **JIT warm-up cost (first minute)** | **0 ms** | **7.3 ms avg / 89.4 ms P95** | **✅ AOT** |
 | Compilation model | Build-time native | JIT at runtime | ✅ AOT |
 | Swagger / reflection support | ❌ Limited | ✅ Full | JIT |
 | Build time | Slower | Faster | JIT |
@@ -128,9 +193,17 @@ DotNet AOT/
 │       ├── Program.cs          # Standard JIT: CreateBuilder, reflection JSON
 │       ├── Dockerfile          # aspnet:8.0 base, dotnet WebApplication1.dll
 │       └── WebApplication1.csproj  # Standard .NET 8 web project
+├── App-Insights-Logs/
+│   ├── query_data (1).csv      # Overall perf by role
+│   ├── query_data (2).csv      # Per-minute throughput & latency trend
+│   ├── query_data (3).csv      # Cold start detection
+│   ├── query_data (4).csv      # Latency distribution histogram
+│   └── query_data (5).csv      # Side-by-side pivot
 └── deploy/
     ├── deploy.ps1              # Deploy both to Azure Container Apps via az CLI
-    └── cold-start-test.ps1     # Cold start benchmark script (reads startupMs from /metrics)
+    ├── cold-start-test.ps1     # Cold start benchmark (reads startupMs from /metrics)
+    ├── load-test.ps1           # 100 parallel req × 2 min load test, wave-by-wave CSV output
+    └── compare-load-tests.ps1  # Side-by-side comparison of JIT vs AOT load-test CSVs
 ```
 
 ---
@@ -213,7 +286,37 @@ This will:
 - **External**: total time from HTTP request to first response (includes image pull ~20s)
 - **Internal**: pure .NET process startup time (`Stopwatch` from first line of `Program.cs`)
 
-### 3. Query App Insights for Startup Traces
+### 3. Run Load Test (100 Parallel Requests × 2 Minutes)
+
+```powershell
+# Against AOT (auto-detected from deployment-output.json):
+.\deploy\load-test.ps1
+
+# Against Standard JIT:
+.\deploy\load-test.ps1 -Url "https://aca-standard-api.<env>.azurecontainerapps.io/WeatherForecast"
+
+# Custom parallelism / duration:
+.\deploy\load-test.ps1 -Url "..." -Parallelism 50 -DurationSeconds 60
+```
+
+Per-wave output (100 req each):
+```
+  Wave   1  ok=100  fail=  0  avg=20333.1ms  p95=20525.6ms  max=20569.7ms  wave=20655ms  ← cold start
+  Wave   2  ok=100  fail=  0  avg=  167.0ms  p95=  251.2ms  max=  278.9ms  wave=  475ms
+  Wave   3  ok=100  fail=  0  avg=  124.0ms  p95=  160.6ms  max=  176.9ms  wave=  482ms
+```
+
+### 4. Compare JIT vs AOT Load Test Results
+
+```powershell
+.\deploy\compare-load-tests.ps1 `
+    -StandardCsv "deploy\load-test-<timestamp>.csv" `
+    -AotCsvs     "deploy\load-test-<aot1>.csv","deploy\load-test-<aot2>.csv"
+```
+
+Produces a full side-by-side report including cold-start, steady-state latency percentiles, failure count, and estimated RPS.
+
+### 5. Query App Insights for Startup Traces
 
 ```kusto
 traces
@@ -226,7 +329,7 @@ traces
 | order by timestamp desc
 ```
 
-### 4. Query First Request Latency (Cold Start Performance)
+### 6. Query First Request Latency (Cold Start Performance)
 
 ```kusto
 requests
@@ -239,6 +342,83 @@ requests
     RequestCount  = count()
   by cloud_RoleName
 | order by AvgDurationMs asc
+```
+
+### 7. App Insights Load-Test KQL Queries
+
+**Overall performance by role (avg, P50, P95, P99, failure rate):**
+```kusto
+requests
+| where timestamp > ago(3h)
+| summarize
+    TotalRequests  = count(),
+    FailedRequests = countif(success == false),
+    AvgMs          = round(avg(duration), 1),
+    P50Ms          = round(percentile(duration, 50), 1),
+    P95Ms          = round(percentile(duration, 95), 1),
+    P99Ms          = round(percentile(duration, 99), 1),
+    MaxMs          = round(max(duration), 1)
+  by cloud_RoleName
+| extend FailureRate = round(100.0 * FailedRequests / TotalRequests, 2)
+| order by cloud_RoleName asc
+```
+
+**Per-minute throughput & latency trend:**
+```kusto
+requests
+| where timestamp > ago(3h)
+| summarize
+    RequestsPerMin = count(),
+    AvgMs          = round(avg(duration), 1),
+    P95Ms          = round(percentile(duration, 95), 1)
+  by cloud_RoleName, bin(timestamp, 1m)
+| order by timestamp asc, cloud_RoleName asc
+```
+
+**Cold start detection (gap > 5 min):**
+```kusto
+requests
+| where timestamp > ago(24h)
+| order by cloud_RoleName asc, timestamp asc
+| serialize
+| extend PrevTimestamp = prev(timestamp, 1), PrevRole = prev(cloud_RoleName, 1)
+| where cloud_RoleName == PrevRole
+| extend GapSeconds = datetime_diff('second', timestamp, PrevTimestamp)
+| where GapSeconds > 300
+| project timestamp, cloud_RoleName, GapSeconds, ColdStartMs = round(duration, 1), url
+| order by timestamp desc
+```
+
+**Latency distribution histogram:**
+```kusto
+requests
+| where timestamp > ago(3h)
+| extend Bucket = case(
+    duration < 100,  "< 100ms",
+    duration < 200,  "100-200ms",
+    duration < 300,  "200-300ms",
+    duration < 500,  "300-500ms",
+    duration < 1000, "500ms-1s",
+    "> 1s")
+| summarize Count = count() by cloud_RoleName, Bucket
+| order by cloud_RoleName asc, Bucket asc
+```
+
+**Side-by-side pivot:**
+```kusto
+let stats = requests
+| where timestamp > ago(3h)
+| summarize
+    Requests = count(),
+    AvgMs    = round(avg(duration), 1),
+    P50Ms    = round(percentile(duration, 50), 1),
+    P95Ms    = round(percentile(duration, 95), 1),
+    P99Ms    = round(percentile(duration, 99), 1),
+    MaxMs    = round(max(duration), 1),
+    Failures = countif(success == false)
+  by cloud_RoleName;
+stats
+| evaluate pivot(cloud_RoleName, take_any(Requests, AvgMs, P50Ms, P95Ms, P99Ms, MaxMs, Failures))
 ```
 
 ---

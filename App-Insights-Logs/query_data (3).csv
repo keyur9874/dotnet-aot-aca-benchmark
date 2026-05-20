@@ -1,0 +1,2 @@
+﻿"timestamp [UTC]","cloud_RoleName",GapSeconds,ColdStartMs,url
+"5/20/2026, 4:21:00.585 AM","aca-aot-api",580,"5.7","http://aca-aot-api.jollybeach-86c0924b.centralindia.azurecontainerapps.io/WeatherForecast"

@@ -1,0 +1,3 @@
+﻿"cloud_RoleName",TotalRequests,FailedRequests,AvgMs,P50Ms,P95Ms,P99Ms,MaxMs,FailureRate
+"aca-aot-api",7314,0,"0.1","0.1","0.2","2.3","5.7",0
+"aca-standard-api",3796,0,"2.9","0.1","0.3","122.6","256.6",0
